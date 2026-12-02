@@ -189,7 +189,8 @@ public class PaymentService {
                 payment.getPlatformFee(),
                 payment.getCreatedAt(),
                 payment.getUpdatedAt(),
-                payment.getExpiresAt()
+                payment.getExpiresAt(),
+                payment.getPaidAt()
         );
     }
 }
