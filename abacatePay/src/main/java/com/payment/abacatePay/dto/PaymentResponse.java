@@ -19,7 +19,8 @@ public record PaymentResponse(
         Integer platformFee,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
-        OffsetDateTime expiresAt
+        OffsetDateTime expiresAt,
+        OffsetDateTime paidAt
 
 ) {
 }

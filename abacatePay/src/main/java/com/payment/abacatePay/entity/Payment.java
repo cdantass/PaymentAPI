@@ -37,11 +37,9 @@ public class Payment {
     @Column(nullable = false, length = 140)
     private String description;
 
-    @Lob
     @Column(name = "br_code", nullable = false, columnDefinition = "TEXT")
     private String brCode;
 
-    @Lob
     @Column(
             name = "br_code_base64",
             nullable = false,
@@ -67,6 +65,9 @@ public class Payment {
 
     @Column(name = "expires_at", nullable = false)
     private OffsetDateTime expiresAt;
+
+    @Column(name = "paid_at")
+    private OffsetDateTime paidAt;
 
     public Payment() {
     }
@@ -169,5 +170,13 @@ public class Payment {
 
     public void setExpiresAt(OffsetDateTime expiresAt) {
         this.expiresAt = expiresAt;
+    }
+
+    public OffsetDateTime getPaidAt() {
+        return paidAt;
+    }
+
+    public void setPaidAt(OffsetDateTime paidAt) {
+        this.paidAt = paidAt;
     }
 }

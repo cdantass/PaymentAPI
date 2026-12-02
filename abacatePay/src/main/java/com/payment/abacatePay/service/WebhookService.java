@@ -4,9 +4,11 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.payment.abacatePay.dto.AbacatePayWebhookEvent;
 import com.payment.abacatePay.entity.Payment;
+import com.payment.abacatePay.entity.WebhookEvent;
 import com.payment.abacatePay.entity.enums.PaymentStatus;
 import com.payment.abacatePay.exception.InvalidWebhookPayloadException;
 import com.payment.abacatePay.repository.PaymentRepository;
+import com.payment.abacatePay.repository.WebhookEventRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -27,15 +29,45 @@ public class WebhookService {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final PaymentRepository paymentRepository;
+    private final WebhookEventRepository webhookEventRepository;
 
-    public WebhookService(PaymentRepository paymentRepository) {
+    public WebhookService(
+            PaymentRepository paymentRepository,
+            WebhookEventRepository webhookEventRepository
+    ) {
         this.paymentRepository = paymentRepository;
+        this.webhookEventRepository = webhookEventRepository;
     }
 
     @Transactional
     public void process(String rawBody) {
         AbacatePayWebhookEvent event = parse(rawBody);
 
+        if (event.id() != null
+                && webhookEventRepository.existsById(event.id())) {
+            log.info(
+                    "Webhook já processado, ignorando. eventId={}",
+                    event.id()
+            );
+            return;
+        }
+
+        Long paymentId = apply(event);
+
+        if (event.id() != null) {
+            webhookEventRepository.save(
+                    new WebhookEvent(
+                            event.id(),
+                            event.event(),
+                            paymentId,
+                            rawBody
+                    )
+            );
+        }
+    }
+
+    /** Aplica o evento ao pagamento e devolve o id do pagamento (ou null). */
+    private Long apply(AbacatePayWebhookEvent event) {
         Optional<PaymentStatus> target = targetStatus(event.event());
 
         if (target.isEmpty()) {
@@ -44,7 +76,7 @@ public class WebhookService {
                     event.id(),
                     event.event()
             );
-            return;
+            return null;
         }
 
         if (event.data() == null
@@ -70,7 +102,7 @@ public class WebhookService {
                     event.id(),
                     charge.id()
             );
-            return;
+            return null;
         }
 
         Payment payment = found.get();
@@ -83,7 +115,7 @@ public class WebhookService {
                     payment.getId(),
                     newStatus
             );
-            return;
+            return payment.getId();
         }
 
         if (!isAllowedTransition(payment.getStatus(), newStatus)) {
@@ -95,11 +127,18 @@ public class WebhookService {
                     newStatus,
                     event.id()
             );
-            return;
+            return payment.getId();
         }
 
         payment.setStatus(newStatus);
-        payment.setUpdatedAt(parseTimestamp(charge.updatedAt()));
+        OffsetDateTime changedAt = parseTimestamp(charge.updatedAt());
+        payment.setUpdatedAt(changedAt);
+
+        if (newStatus == PaymentStatus.PAID
+                && payment.getPaidAt() == null) {
+            payment.setPaidAt(changedAt);
+        }
+
         paymentRepository.save(payment);
 
         log.info(
@@ -110,6 +149,8 @@ public class WebhookService {
                 newStatus,
                 event.id()
         );
+
+        return payment.getId();
     }
 
     private AbacatePayWebhookEvent parse(String rawBody) {
