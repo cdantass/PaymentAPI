@@ -3,6 +3,13 @@ package com.payment.abacatePay.client;
 import com.payment.abacatePay.dto.AbacatePayPixRequest;
 import com.payment.abacatePay.dto.AbacatePayPixResponse;
 import com.payment.abacatePay.exception.PaymentIntegrationException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.reactor.circuitbreaker.operator.CircuitBreakerOperator;
+import io.github.resilience4j.reactor.retry.RetryOperator;
+import io.github.resilience4j.retry.Retry;
+import io.github.resilience4j.retry.RetryRegistry;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import org.slf4j.Logger;
@@ -18,15 +25,23 @@ public class AbacatePayClient {
     private static final Logger log =
             LoggerFactory.getLogger(AbacatePayClient.class);
 
+    private static final String INSTANCE_NAME = "abacatepay";
+
     private final WebClient abacatePayWebClient;
     private final Tracer tracer;
+    private final CircuitBreaker circuitBreaker;
+    private final Retry retry;
 
     public AbacatePayClient(
             WebClient abacatePayWebClient,
-            Tracer tracer
+            Tracer tracer,
+            CircuitBreakerRegistry circuitBreakerRegistry,
+            RetryRegistry retryRegistry
     ) {
         this.abacatePayWebClient = abacatePayWebClient;
         this.tracer = tracer;
+        this.circuitBreaker = circuitBreakerRegistry.circuitBreaker(INSTANCE_NAME);
+        this.retry = retryRegistry.retry(INSTANCE_NAME);
     }
 
     public AbacatePayPixResponse createPix(
@@ -80,6 +95,8 @@ public class AbacatePayClient {
                                     )
                     )
                     .bodyToMono(AbacatePayPixResponse.class)
+                    .transformDeferred(RetryOperator.of(retry))
+                    .transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
                     .block();
 
             validateResponse(response);
@@ -103,6 +120,19 @@ public class AbacatePayClient {
             );
 
             return response;
+
+        } catch (CallNotPermittedException exception) {
+            span.error(exception);
+            span.tag("circuit_breaker.state", circuitBreaker.getState().name());
+
+            log.warn(
+                    "Circuit breaker aberto para a AbacatePay. Chamada bloqueada. "
+                            + "externalId={}, estado={}",
+                    request.data().externalId(),
+                    circuitBreaker.getState()
+            );
+
+            throw exception;
 
         } catch (PaymentIntegrationException exception) {
             span.error(exception);
